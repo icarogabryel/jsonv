@@ -1,0 +1,35 @@
+{
+  "name": "jsonv",
+  "version": "0.1.0",
+  "description": "JSON with Variables.",
+  "keywords": [
+    "json",
+    "jsonv",
+    "jsonc",
+    "variables"
+  ],
+  "homepage": "https://github.com/icarogabryel/jsonv",
+  "bugs": {
+    "url": "https://github.com/icarogabryel/jsonv/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/icarogabryel/jsonv.git"
+  },
+  "license": "MIT",
+  "author": "Ícaro Gabryel",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
