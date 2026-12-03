@@ -82,15 +82,15 @@ Use the following format:
 
 Common commit types:
 
-| Type | Description |
-| --- | --- |
-| `feat` | Introduces a new feature. |
-| `fix` | Fixes a bug. |
-| `docs` | Documentation changes. |
+| Type       | Description                             |
+| ---------- | --------------------------------------- |
+| `feat`     | Introduces a new feature.               |
+| `fix`      | Fixes a bug.                            |
+| `docs`     | Documentation changes.                  |
 | `refactor` | Code changes without changing behavior. |
-| `test` | Adds or modifies tests. |
-| `build` | Build system or dependency changes. |
-| `chore` | Maintenance tasks. |
+| `test`     | Adds or modifies tests.                 |
+| `build`    | Build system or dependency changes.     |
+| `chore`    | Maintenance tasks.                      |
 
 ### Pull Requests
 
