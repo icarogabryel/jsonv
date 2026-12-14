@@ -1,0 +1,274 @@
+/// <reference types="node" />
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parse, parseFile, JsoncSyntaxError } from "../src/index.js";
+
+describe("parse — primitives", () => {
+  it.each([
+    ['"hello"', '"hello"'],
+    ['""', '""'],
+    ['"with \\"escape\\""', '"with \\"escape\\""'],
+    ['"café"', '"café"'],
+    ["42", "42"],
+    ["-42", "-42"],
+    ["0", "0"],
+    ["3.14", "3.14"],
+    ["-3.14", "-3.14"],
+    ["1e10", "1e10"],
+    ["1e+10", "1e+10"],
+    ["1e-10", "1e-10"],
+    ["1.5e-3", "1.5e-3"],
+    ["true", "true"],
+    ["false", "false"],
+    ["null", "null"],
+  ])("parses %s as %s", (input, expected) => {
+    expect(parse(input)).toBe(expected);
+  });
+});
+
+describe("parse — objects", () => {
+  it("empty", () => {
+    expect(parse("{}")).toBe("{}");
+  });
+  it("single member", () => {
+    expect(parse('{"a":1}')).toBe('{"a":1}');
+  });
+  it("multiple members", () => {
+    expect(parse('{"a":1,"b":2}')).toBe('{"a":1,"b":2}');
+  });
+  it("nested object", () => {
+    expect(parse('{"a":{"b":1}}')).toBe('{"a":{"b":1}}');
+  });
+  it("removes whitespace between tokens", () => {
+    expect(parse('{ "a" : 1 , "b" : 2 }')).toBe('{"a":1,"b":2}');
+  });
+});
+
+describe("parse — arrays", () => {
+  it("empty", () => {
+    expect(parse("[]")).toBe("[]");
+  });
+  it("single", () => {
+    expect(parse("[1]")).toBe("[1]");
+  });
+  it("multiple", () => {
+    expect(parse("[1,2,3]")).toBe("[1,2,3]");
+  });
+  it("mixed types", () => {
+    expect(parse('[1,"two",true,null]')).toBe('[1,"two",true,null]');
+  });
+  it("nested", () => {
+    expect(parse("[[1,2],[3,4]]")).toBe("[[1,2],[3,4]]");
+  });
+});
+
+describe("parse — trailing commas", () => {
+  it("object single", () => {
+    expect(parse('{"a":1,}')).toBe('{"a":1}');
+  });
+  it("object multiple", () => {
+    expect(parse('{"a":1,"b":2,}')).toBe('{"a":1,"b":2}');
+  });
+  it("nested objects", () => {
+    expect(parse('{"a":{"b":1,},}')).toBe('{"a":{"b":1}}');
+  });
+  it("array single", () => {
+    expect(parse("[1,]")).toBe("[1]");
+  });
+  it("array multiple", () => {
+    expect(parse("[1,2,]")).toBe("[1,2]");
+  });
+  it("nested arrays", () => {
+    expect(parse("[[1,],[2,],]")).toBe("[[1],[2]]");
+  });
+  it("empty object with no comma is valid", () => {
+    expect(parse("{}")).toBe("{}");
+  });
+});
+
+describe("parse — comments", () => {
+  it("line comment before value", () => {
+    expect(parse('// c\n{"a":1}')).toBe('{"a":1}');
+  });
+  it("line comment inside object", () => {
+    expect(parse('{"a":1 // c\n}')).toBe('{"a":1}');
+  });
+  it("line comment with no trailing newline", () => {
+    expect(parse('{"a":1} // c')).toBe('{"a":1}');
+  });
+  it("block comment before value", () => {
+    expect(parse('/* c */{"a":1}')).toBe('{"a":1}');
+  });
+  it("block comment inside object", () => {
+    expect(parse('{"a":/* c */1}')).toBe('{"a":1}');
+  });
+  it("multiline block comment", () => {
+    expect(parse('/*\n line1\n line2\n*/{"a":1}')).toBe('{"a":1}');
+  });
+  it("multiple comments interleaved", () => {
+    expect(parse('{ /* a */ "x" /* b */ : /* c */ 1 /* d */ , /* e */ }')).toBe(
+      '{"x":1}',
+    );
+  });
+});
+
+describe("parse — whitespace", () => {
+  it("handles newlines and tabs", () => {
+    expect(parse('\n\t{"a"\n:\t1}\n')).toBe('{"a":1}');
+  });
+  it("handles CRLF", () => {
+    expect(parse('{\r\n"a":1\r\n}')).toBe('{"a":1}');
+  });
+});
+
+describe("parse — errors", () => {
+  it("empty input", () => {
+    expect(() => parse("")).toThrow(JsoncSyntaxError);
+  });
+
+  it("unexpected character (no token)", () => {
+    expect(() => parse("$")).toThrow(/Unexpected character '\$'/);
+  });
+
+  it("plus sign is not a number", () => {
+    expect(() => parse("+1")).toThrow(JsoncSyntaxError);
+  });
+
+  it("variable syntax ($foo) is rejected", () => {
+    expect(() => parse("$foo")).toThrow(JsoncSyntaxError);
+  });
+
+  it("unclosed object", () => {
+    expect(() => parse("{")).toThrow(JsoncSyntaxError);
+  });
+
+  it("unclosed array", () => {
+    expect(() => parse("[")).toThrow(JsoncSyntaxError);
+  });
+
+  it("unterminated string", () => {
+    expect(() => parse('"unterminated')).toThrow(JsoncSyntaxError);
+  });
+
+  it("unclosed block comment", () => {
+    expect(() => parse('/* unclosed{"a":1}')).toThrow(JsoncSyntaxError);
+  });
+
+  it("trailing token after document", () => {
+    expect(() => parse("{} {}")).toThrowError(
+      'Unexpected trailing token LBRACE ("{")',
+    );
+  });
+
+  it("trailing comma after root value", () => {
+    expect(() => parse("true,")).toThrowError(
+      'Unexpected trailing token COMMA (",")',
+    );
+  });
+
+  it("trailing double comma in object", () => {
+    expect(() => parse('{"a":1,,}')).toThrow(JsoncSyntaxError);
+  });
+
+  it("trailing double comma in array", () => {
+    expect(() => parse("[1,,2]")).toThrow(JsoncSyntaxError);
+  });
+
+  it("leading comma in object", () => {
+    expect(() => parse("{,}")).toThrow(JsoncSyntaxError);
+  });
+
+  it("leading comma in array", () => {
+    expect(() => parse("[,]")).toThrow(JsoncSyntaxError);
+  });
+
+  it("missing colon", () => {
+    expect(() => parse('{"a" 1}')).toThrow(/Expected COLON/);
+  });
+
+  it("missing comma between array items", () => {
+    expect(() => parse("[1 2]")).toThrowError(
+      'Expected COMMA or RBRACKET, got NUMBER ("2")',
+    );
+  });
+
+  it("missing comma between object members", () => {
+    expect(() => parse('{"a":1 "b":2}')).toThrow(
+      /Expected COMMA or RBRACE, got STRING/,
+    );
+  });
+
+  it("missing value after colon", () => {
+    expect(() => parse('{"a":}')).toThrow(JsoncSyntaxError);
+  });
+
+  it("non-string key (bareword)", () => {
+    expect(() => parse("{a:1}")).toThrow(JsoncSyntaxError);
+  });
+
+  it("number key", () => {
+    expect(() => parse("{1:2}")).toThrow(/Expected STRING/);
+  });
+
+  it("unquoted boolean value at root", () => {
+    expect(() => parse("true false")).toThrow(/Unexpected trailing token/);
+  });
+});
+
+describe("parse — realistic document", () => {
+  it("produces valid JSON equal to the parsed structure", () => {
+    const input = `
+      // app config
+      {
+        "name": "my-app", /* comment on key */
+        "version": "1.0.0",
+        "keywords": [
+          "alpha",
+          "beta", // trailing comma in array
+        ],
+        "nested": {
+          "enabled": true,
+          "threshold": 3.14e-2,
+          "list": [1, 2, 3,],
+        },
+      }
+    `;
+
+    const result = parse(input);
+
+    // Output is a valid JSON string (no comments, no trailing commas).
+    expect(() => JSON.parse(result)).not.toThrow();
+    expect(JSON.parse(result)).toEqual({
+      name: "my-app",
+      version: "1.0.0",
+      keywords: ["alpha", "beta"],
+      nested: {
+        enabled: true,
+        threshold: 3.14e-2,
+        list: [1, 2, 3],
+      },
+    });
+  });
+});
+
+describe("parseFile", () => {
+  let dir: string;
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "jsonc-"));
+  });
+
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("reads a .jsonc file and returns compact JSON", async () => {
+    const file = join(dir, "config.jsonc");
+    await writeFile(file, '{"a": 1, // comment\n "b": [2, 3,],}');
+
+    expect(await parseFile(file)).toBe('{"a":1,"b":[2,3]}');
+  });
+});
