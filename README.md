@@ -8,10 +8,12 @@ configuration files while preserving the familiar syntax of JSON and JSONC.
 
 ## License
 
-This project uses separate licenses for its software implementation and language documentation.
+This project uses separate licenses for its software implementation and language
+documentation.
 
 - **Compiler:** Licensed under the [MIT License](LICENSE-MIT).
-- **Language Specification and Documentation:** Licensed under [Creative Commons Attribution 4.0 International (CC BY 4.0)](LICENSE-CC-BY-4.0).
+- **Language Specification and Documentation:** Licensed under
+  [Creative Commons Attribution 4.0 International (CC BY 4.0)](LICENSE-CC-BY-4.0).
 
 The compiler and its source code may be used, modified, and distributed under
 the terms of the MIT License.
