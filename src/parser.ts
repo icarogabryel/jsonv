@@ -7,6 +7,7 @@ type TokenType =
   | "COMMA"
   | "STRING"
   | "NUMBER"
+  | "VARIABLE"
   | "TRUE"
   | "FALSE"
   | "NULL"
@@ -24,9 +25,44 @@ export class JsoncSyntaxError extends Error {
   }
 }
 
+export class JsonvReferenceError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JsonvReferenceError";
+  }
+}
+
+export class VariableResolver {
+  // variable name -> value already compiled to JSON
+  private readonly variables = new Map<string, string>();
+
+  declare(name: string, value: string): void {
+    if (this.variables.has(name)) {
+      throw new JsonvReferenceError(`Variable ${name} is already declared`);
+    }
+
+    this.variables.set(name, value);
+  }
+
+  resolve(name: string): string {
+    const value = this.variables.get(name);
+
+    if (value === undefined) {
+      throw new JsonvReferenceError(`Variable ${name} is not declared`);
+    }
+
+    return value;
+  }
+}
+
 const TOKEN_PATTERNS: { type: TokenType; pattern: RegExp }[] = [
-  { type: "STRING", pattern: /^"(?:[^"\\]|\\.)*"/ },
-  { type: "NUMBER", pattern: /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/ },
+  {
+    type: "STRING",
+    pattern:
+      /^"(?:[\u0020\u0021\u0023-\u005B\u005D-\uFFFF]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/,
+  },
+  { type: "NUMBER", pattern: /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/ },
+  { type: "VARIABLE", pattern: /^\$[a-zA-Z_][a-zA-Z0-9_-]*/ },
   { type: "LBRACE", pattern: /^\{/ },
   { type: "RBRACE", pattern: /^\}/ },
   { type: "LBRACKET", pattern: /^\[/ },
@@ -43,6 +79,7 @@ const SKIP_PATTERNS: RegExp[] = [/^\s+/, /^\/\/[^\n]*/, /^\/\*[\s\S]*?\*\//];
 export class Parser {
   private position = 0;
   private current: Token;
+  private readonly resolver = new VariableResolver();
 
   constructor(private readonly source: string) {
     this.current = this.nextToken();
@@ -129,13 +166,16 @@ export class Parser {
     return this.parseValue();
   }
 
-  // value = object | array | STRING | NUMBER | "true" | "false" | "null"
+  // value = object | array | STRING | NUMBER | VARIABLE
+  //       | "true" | "false" | "null"
   private parseValue(): string {
     switch (this.current.type) {
       case "LBRACE":
         return this.parseObject();
       case "LBRACKET":
         return this.parseArray();
+      case "VARIABLE":
+        return this.resolver.resolve(this.advance().value);
       case "STRING":
       case "NUMBER":
       case "TRUE":
@@ -150,13 +190,14 @@ export class Parser {
     }
   }
 
-  // object = "{", [ member, { ",", member } ], "}" (with trailing comma)
+  // object = "{", [ member, { ",", member }, [ "," ] ], "}"
   private parseObject(): string {
     this.expect("LBRACE");
     const members: string[] = [];
 
     while (this.current.type !== "RBRACE") {
-      members.push(this.parseMember());
+      const member = this.parseMember();
+      if (member !== null) members.push(member);
       this.expectCommaOrClosing("RBRACE");
     }
 
@@ -164,14 +205,23 @@ export class Parser {
     return "{" + members.join(",") + "}";
   }
 
-  // member = STRING, ":", value
-  private parseMember(): string {
+  // member = (STRING | VARIABLE), ":", value
+  // Returns null for declarations: they are not part of the output.
+  private parseMember(): string | null {
+    if (this.current.type === "VARIABLE") {
+      const name = this.advance().value;
+      this.expect("COLON");
+      // Declared only after parsing the value, so "$a: $a" is rejected
+      this.resolver.declare(name, this.parseValue());
+      return null;
+    }
+
     const key = this.expect("STRING").value;
     this.expect("COLON");
     return `${key}:${this.parseValue()}`;
   }
 
-  // array = "[", [ value, { ",", value } ], "]" (with trailing comma)
+  // array = "[", [ value, { ",", value }, [ "," ] ], "]"
   private parseArray(): string {
     this.expect("LBRACKET");
     const items: string[] = [];

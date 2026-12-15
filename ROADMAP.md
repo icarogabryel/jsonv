@@ -14,16 +14,16 @@
 
 ## 2. Variables
 
-- [ ] Implement variable declarations using `$identifier: value`;
-- [ ] Implement variable references using `$identifier`;
+- [x] Implement variable declarations using `$identifier: value`;
+- [x] Implement variable references using `$identifier`;
 - [ ] Resolve variables regardless of declaration order;
 - [ ] Implement variable scoping;
   - [ ] Use the containing object scope;
   - [ ] Allow child objects to inherit parent variables;
   - [ ] Allow local variable declarations to shadow inherited variables.
-- [ ] Exclude variable declarations (and comma when necessary) from the final
+- [x] Exclude variable declarations (and comma when necessary) from the final
       output;
-- [ ] Detect undefined variable references;
+- [x] Detect undefined variable references;
 - [ ] Detect circular references;
 - [ ] Warn about unused variable declarations.
 
@@ -38,7 +38,7 @@
 
 ## 5. Documentation
 
-- [ ] Create and release MKDocs documentation.
+- [ ] Create and release documentation site.
 
 ## 6. Release
 

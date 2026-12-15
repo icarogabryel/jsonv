@@ -4,7 +4,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parse, parseFile, JsoncSyntaxError } from "../src/index.js";
+import {
+  parse,
+  parseFile,
+  JsoncSyntaxError,
+  JsonvReferenceError,
+} from "../src/index.js";
 
 describe("parse — primitives", () => {
   it.each([
@@ -130,15 +135,11 @@ describe("parse — errors", () => {
   });
 
   it("unexpected character (no token)", () => {
-    expect(() => parse("$")).toThrow(/Unexpected character '\$'/);
+    expect(() => parse("@")).toThrow(/Unexpected character '@'/);
   });
 
   it("plus sign is not a number", () => {
     expect(() => parse("+1")).toThrow(JsoncSyntaxError);
-  });
-
-  it("variable syntax ($foo) is rejected", () => {
-    expect(() => parse("$foo")).toThrow(JsoncSyntaxError);
   });
 
   it("unclosed object", () => {
@@ -270,5 +271,179 @@ describe("parseFile", () => {
     await writeFile(file, '{"a": 1, // comment\n "b": [2, 3,],}');
 
     expect(await parseFile(file)).toBe('{"a":1,"b":[2,3]}');
+  });
+
+  it("resolves variables from a .jsonv file", async () => {
+    const file = join(dir, "config.jsonv");
+    await writeFile(file, '{$port: 8080, "port": $port}');
+
+    expect(await parseFile(file)).toBe('{"port":8080}');
+  });
+
+  it("rejects a .jsonv file with an undeclared variable", async () => {
+    const file = join(dir, "invalid.jsonv");
+    await writeFile(file, '{"port": $port}');
+
+    await expect(parseFile(file)).rejects.toThrow(JsonvReferenceError);
+  });
+});
+
+describe("parse — variable declarations", () => {
+  it.each([
+    ["{$a: 1}", "{}"],
+    ["{$a: 1,}", "{}"],
+    ["{$a: 1, $b: 2}", "{}"],
+    ['{"x": 1, $a: 2, "y": 3}', '{"x":1,"y":3}'],
+    ['{"x": 1, $a: 2,}', '{"x":1}'],
+    ['{"o": {$a: 1}}', '{"o":{}}'],
+    ["[{$a: 1}, 2]", "[{},2]"],
+  ])("removes declarations from the output: %s", (input, expected) => {
+    expect(parse(input)).toBe(expected);
+  });
+
+  it.each(["$a", "$A1", "$_a", "$a_b", "$a-b"])(
+    "accepts the name %s",
+    (name) => {
+      expect(parse(`{${name}: 1, "x": ${name}}`)).toBe('{"x":1}');
+    },
+  );
+
+  it.each(["$", "$1a", "$-a", "$ a", "$$a", "$área", "${a}", "$a.b"])(
+    "rejects the name %s",
+    (name) => {
+      expect(() => parse(`{${name}: 1}`)).toThrow(JsoncSyntaxError);
+    },
+  );
+
+  it.each([
+    "{$a 1}",
+    "{$a}",
+    "{$a: }",
+    "{$a: ,}",
+    '{$a: 1 "x": 2}',
+    "{$a: 1,,}",
+  ])("rejects the malformed declaration %s", (input) => {
+    expect(() => parse(input)).toThrow(JsoncSyntaxError);
+  });
+
+  it("rejects a declaration inside an array", () => {
+    expect(() => parse('{$a: 1, "x": [$a: 2]}')).toThrow(
+      /Expected COMMA or RBRACKET, got COLON/,
+    );
+  });
+
+  it.each(["$a: 1", "[$a: 1]"])(
+    "rejects a declaration outside an object: %s",
+    (input) => {
+      expect(() => parse(input)).toThrow();
+    },
+  );
+});
+
+describe("parse — variable references", () => {
+  it.each([
+    '"text"',
+    '""',
+    "-1.5e3",
+    "0",
+    "true",
+    "false",
+    "null",
+    "{}",
+    "[]",
+    '{"k":1}',
+    "[1,2]",
+  ])("replaces a reference with the value %s", (value) => {
+    expect(parse(`{$v: ${value}, "x": $v}`)).toBe(`{"x":${value}}`);
+  });
+
+  it.each([
+    ['{$a: 1, "x": $a, "y": $a}', '{"x":1,"y":1}'],
+    ['{$a: 1, "x": [$a, 2, $a,]}', '{"x":[1,2,1]}'],
+    ['{$a: 1, "x": {"y": {"z": $a}}}', '{"x":{"y":{"z":1}}}'],
+    ['{$a: 1, $b: $a, "x": $b}', '{"x":1}'],
+    ['{$a: 1, $b: {"k": [$a]}, "x": $b}', '{"x":{"k":[1]}}'],
+    ['{$a: 1, $A: 2, "x": [$a, $A]}', '{"x":[1,2]}'],
+    ['{/* a */ $a /* b */ : /* c */ 1, // d\n "x": $a /* e */}', '{"x":1}'],
+  ])("resolves %s", (input, expected) => {
+    expect(parse(input)).toBe(expected);
+  });
+
+  // Current behavior: a single global scope. Revisit when object scope is added.
+  it.each([
+    ['{"o": {$a: 1}, "x": $a}', '{"o":{},"x":1}'],
+    ["[{$a: 1}, $a]", "[{},1]"],
+  ])("sees declarations from earlier objects: %s", (input, expected) => {
+    expect(parse(input)).toBe(expected);
+  });
+
+  it("does not treat $ inside strings as a reference", () => {
+    expect(parse('{"$a": "$a"}')).toBe('{"$a":"$a"}');
+  });
+
+  it("compiles a realistic document", () => {
+    const input = `
+      // server config
+      {
+        $host: "localhost",
+        $port: 8080,
+        $origins: ["http://a.dev", "http://b.dev",],
+        "server": { "host": $host, "port": $port },
+        "cors": { "origins": $origins },
+      }
+    `;
+
+    expect(JSON.parse(parse(input))).toEqual({
+      server: { host: "localhost", port: 8080 },
+      cors: { origins: ["http://a.dev", "http://b.dev"] },
+    });
+  });
+});
+
+describe("parse — variable errors", () => {
+  it.each([
+    "$a",
+    "[$a]",
+    '{"x": $a}',
+    '{"x": $a, $a: 1}',
+    "{$a: $b, $b: 1}",
+    "{$a: $a}",
+    "{$a: [$a]}",
+    '{$a: {"x": $a}}',
+    '{$a: 1, "x": $A}',
+  ])("rejects a reference to an undeclared variable: %s", (input) => {
+    expect(() => parse(input)).toThrow(JsonvReferenceError);
+    expect(() => parse(input)).toThrow(/is not declared/);
+  });
+
+  it.each([
+    "{$a: 1, $a: 2}",
+    '{$a: 1, "o": {$a: 2}}',
+    "{$a: {$a: 1}}",
+    "[{$a: 1}, {$a: 2}]",
+  ])("rejects a redeclaration: %s", (input) => {
+    expect(() => parse(input)).toThrow(JsonvReferenceError);
+    expect(() => parse(input)).toThrow("Variable $a is already declared");
+  });
+
+  it("does not share variables between parse calls", () => {
+    parse("{$a: 1}");
+
+    expect(() => parse('{"x": $a}')).toThrow("Variable $a is not declared");
+  });
+});
+
+describe("parse — strict strings and numbers", () => {
+  it.each(["007", "-01", '"a\nb"', '"a\tb"', '"\\x"', '"\\u12"'])(
+    "rejects %j",
+    (input) => {
+      expect(() => parse(input)).toThrow(JsoncSyntaxError);
+    },
+  );
+
+  it("accepts every valid escape", () => {
+    const input = '"\\"\\\\\\/\\b\\f\\n\\r\\t\\u00e9"';
+
+    expect(parse(input)).toBe(input);
   });
 });
