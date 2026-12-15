@@ -6,11 +6,11 @@
 
 ## 1. Core Parsing
 
-- [ ] Parse JSON documents;
-- [ ] Report errors with useful source locations;
-- [ ] Support comments;
-- [ ] Support trailing commas;
-- [ ] Output standard JSON.
+- [x] Parse JSON documents;
+- [x] Report errors with useful source locations;
+- [x] Support comments;
+- [x] Support trailing commas;
+- [x] Output standard JSON.
 
 ## 2. Variables
 
