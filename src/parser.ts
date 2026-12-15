@@ -32,26 +32,64 @@ export class JsonvReferenceError extends Error {
   }
 }
 
-export class VariableResolver {
-  // variable name -> value already compiled to JSON
-  private readonly variables = new Map<string, string>();
+type Compile = () => string;
 
-  declare(name: string, value: string): void {
+class Variable {
+  private value: string | undefined = undefined;
+  private resolving = false;
+  used = false;
+
+  constructor(
+    readonly name: string,
+    readonly position: number,
+    private readonly compile: Compile,
+  ) {}
+
+  evaluate(): string {
+    if (this.value !== undefined) return this.value;
+
+    if (this.resolving) {
+      throw new JsonvReferenceError(
+        `Circular reference in variable ${this.name}`,
+      );
+    }
+
+    this.resolving = true;
+    this.value = this.compile();
+    this.resolving = false;
+
+    return this.value;
+  }
+}
+
+export class VariableResolver {
+  private readonly variables = new Map<string, Variable>();
+
+  constructor(private readonly parent?: VariableResolver) {}
+
+  declare(name: string, position: number, compile: Compile): Variable {
     if (this.variables.has(name)) {
       throw new JsonvReferenceError(`Variable ${name} is already declared`);
     }
 
-    this.variables.set(name, value);
+    const variable = new Variable(name, position, compile);
+    this.variables.set(name, variable);
+    return variable;
   }
 
   resolve(name: string): string {
-    const value = this.variables.get(name);
+    const variable = this.lookup(name);
 
-    if (value === undefined) {
+    if (variable === undefined) {
       throw new JsonvReferenceError(`Variable ${name} is not declared`);
     }
 
-    return value;
+    variable.used = true;
+    return variable.evaluate();
+  }
+
+  private lookup(name: string): Variable | undefined {
+    return this.variables.get(name) ?? this.parent?.lookup(name);
   }
 }
 
@@ -79,7 +117,8 @@ const SKIP_PATTERNS: RegExp[] = [/^\s+/, /^\/\/[^\n]*/, /^\/\*[\s\S]*?\*\//];
 export class Parser {
   private position = 0;
   private current: Token;
-  private readonly resolver = new VariableResolver();
+  private readonly declarations: Variable[] = [];
+  readonly warnings: string[] = [];
 
   constructor(private readonly source: string) {
     this.current = this.nextToken();
@@ -147,7 +186,8 @@ export class Parser {
   }
 
   parse(): string {
-    const result = this.parseDocument();
+    // 1st pass: syntax and declarations
+    const compile = this.parseDocument();
 
     if (this.current.type !== "EOF") {
       throw new JsoncSyntaxError(
@@ -156,32 +196,49 @@ export class Parser {
       );
     }
 
+    const result = compile();
+
+    const unused = this.declarations
+      .filter((variable) => !variable.used)
+      .sort((a, b) => a.position - b.position);
+
+    for (const { name, position } of unused) {
+      this.warnings.push(
+        `Variable ${name} is declared but never used (position ${position})`,
+      );
+    }
+
+    for (const variable of unused) variable.evaluate();
+
     return result;
   }
 
   // Grammar rules
 
   // document = value
-  private parseDocument(): string {
-    return this.parseValue();
+  private parseDocument(): Compile {
+    return this.parseValue(new VariableResolver());
   }
 
-  // value = object | array | STRING | NUMBER | VARIABLE
-  //       | "true" | "false" | "null"
-  private parseValue(): string {
+  // value = object | array | STRING | NUMBER | VARIABLE | "true" | "false" | "null"
+  private parseValue(scope: VariableResolver): Compile {
     switch (this.current.type) {
       case "LBRACE":
-        return this.parseObject();
+        return this.parseObject(scope);
       case "LBRACKET":
-        return this.parseArray();
-      case "VARIABLE":
-        return this.resolver.resolve(this.advance().value);
+        return this.parseArray(scope);
+      case "VARIABLE": {
+        const name = this.advance().value;
+        return () => scope.resolve(name);
+      }
       case "STRING":
       case "NUMBER":
       case "TRUE":
       case "FALSE":
-      case "NULL":
-        return this.advance().value;
+      case "NULL": {
+        const literal = this.advance().value;
+        return () => literal;
+      }
       default:
         throw new JsoncSyntaxError(
           `Unexpected token ${this.current.type} (` +
@@ -191,47 +248,49 @@ export class Parser {
   }
 
   // object = "{", [ member, { ",", member }, [ "," ] ], "}"
-  private parseObject(): string {
+  private parseObject(parent: VariableResolver): Compile {
     this.expect("LBRACE");
-    const members: string[] = [];
+    const scope = new VariableResolver(parent);
+    const members: Compile[] = [];
 
     while (this.current.type !== "RBRACE") {
-      const member = this.parseMember();
+      const member = this.parseMember(scope);
       if (member !== null) members.push(member);
       this.expectCommaOrClosing("RBRACE");
     }
 
     this.expect("RBRACE");
-    return "{" + members.join(",") + "}";
+    return () => "{" + members.map((member) => member()).join(",") + "}";
   }
 
   // member = (STRING | VARIABLE), ":", value
-  // Returns null for declarations: they are not part of the output.
-  private parseMember(): string | null {
+  private parseMember(scope: VariableResolver): Compile | null {
     if (this.current.type === "VARIABLE") {
+      const position = this.position - this.current.value.length;
       const name = this.advance().value;
       this.expect("COLON");
-      // Declared only after parsing the value, so "$a: $a" is rejected
-      this.resolver.declare(name, this.parseValue());
+      const value = this.parseValue(scope);
+      this.declarations.push(scope.declare(name, position, value));
       return null;
     }
 
     const key = this.expect("STRING").value;
     this.expect("COLON");
-    return `${key}:${this.parseValue()}`;
+    const value = this.parseValue(scope);
+    return () => `${key}:${value()}`;
   }
 
   // array = "[", [ value, { ",", value }, [ "," ] ], "]"
-  private parseArray(): string {
+  private parseArray(scope: VariableResolver): Compile {
     this.expect("LBRACKET");
-    const items: string[] = [];
+    const items: Compile[] = [];
 
     while (this.current.type !== "RBRACKET") {
-      items.push(this.parseValue());
+      items.push(this.parseValue(scope));
       this.expectCommaOrClosing("RBRACKET");
     }
 
     this.expect("RBRACKET");
-    return "[" + items.join(",") + "]";
+    return () => "[" + items.map((item) => item()).join(",") + "]";
   }
 }

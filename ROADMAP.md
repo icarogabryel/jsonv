@@ -16,16 +16,16 @@
 
 - [x] Implement variable declarations using `$identifier: value`;
 - [x] Implement variable references using `$identifier`;
-- [ ] Resolve variables regardless of declaration order;
-- [ ] Implement variable scoping;
-  - [ ] Use the containing object scope;
-  - [ ] Allow child objects to inherit parent variables;
-  - [ ] Allow local variable declarations to shadow inherited variables.
+- [x] Resolve variables regardless of declaration order;
+- [x] Implement variable scoping;
+  - [x] Use the containing object scope;
+  - [x] Allow child objects to inherit parent variables;
+  - [x] Allow local variable declarations to shadow inherited variables.
 - [x] Exclude variable declarations (and comma when necessary) from the final
       output;
 - [x] Detect undefined variable references;
-- [ ] Detect circular references;
-- [ ] Warn about unused variable declarations.
+- [x] Detect circular references;
+- [x] Warn about unused variable declarations.
 
 ## 3. API
 
