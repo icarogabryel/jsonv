@@ -23,7 +23,7 @@ JSONV preserves JSONC syntax and introduces variable declarations and
 references. If in key, is a declaration. If in value, is a reference. Variables
 are declared using `$` followed by an identifier and a colon.
 
-```json
+```
 {
   $primary-color: "#555",
   theme: {
