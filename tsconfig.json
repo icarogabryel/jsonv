@@ -1,14 +1,11 @@
 {
   "compilerOptions": {
-    // File Layout
-    "rootDir": "./src",
-    "outDir": "./dist",
-
     // Environment Settings
     "target": "esnext",
     "module": "nodenext",
     "moduleResolution": "NodeNext",
     "types": ["node"],
+    "noEmit": true,
 
     // Outputs
     "sourceMap": true,
@@ -31,5 +28,5 @@
     "moduleDetection": "force",
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src", "test", "vitest.config.ts"]
 }
