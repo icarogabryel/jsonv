@@ -1,11 +1,26 @@
 import { readFile } from "node:fs/promises";
 import { Parser } from "./parser.js";
+
 export { JsoncSyntaxError, JsonvReferenceError } from "./parser.js";
 
-export function parse(source: string): string {
-  return new Parser(source).parse();
+export interface ParseOptions {
+  onWarning?: (message: string) => void;
 }
 
-export async function parseFile(path: string): Promise<string> {
-  return parse(await readFile(path, "utf-8"));
+export function parse(source: string, options: ParseOptions = {}): string {
+  const parser = new Parser(source);
+  const json = parser.parse();
+
+  for (const warning of parser.warnings) {
+    options.onWarning?.(warning);
+  }
+
+  return json;
+}
+
+export async function parseFile(
+  path: string | URL,
+  options?: ParseOptions,
+): Promise<string> {
+  return parse(await readFile(path, "utf8"), options);
 }

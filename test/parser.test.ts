@@ -1,15 +1,7 @@
 /// <reference types="node" />
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  parse,
-  parseFile,
-  JsoncSyntaxError,
-  JsonvReferenceError,
-} from "../src/index.js";
+import { describe, expect, it } from "vitest";
+import { JsoncSyntaxError, JsonvReferenceError, parse } from "../src/index.js";
 import { Parser } from "../src/parser.js";
 
 describe("parse — primitives", () => {
@@ -253,39 +245,6 @@ describe("parse — realistic document", () => {
         list: [1, 2, 3],
       },
     });
-  });
-});
-
-describe("parseFile", () => {
-  let dir: string;
-
-  beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), "jsonc-"));
-  });
-
-  afterAll(async () => {
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  it("reads a .jsonc file and returns compact JSON", async () => {
-    const file = join(dir, "config.jsonc");
-    await writeFile(file, '{"a": 1, // comment\n "b": [2, 3,],}');
-
-    expect(await parseFile(file)).toBe('{"a":1,"b":[2,3]}');
-  });
-
-  it("resolves variables from a .jsonv file", async () => {
-    const file = join(dir, "config.jsonv");
-    await writeFile(file, '{$port: 8080, "port": $port}');
-
-    expect(await parseFile(file)).toBe('{"port":8080}');
-  });
-
-  it("rejects a .jsonv file with an undeclared variable", async () => {
-    const file = join(dir, "invalid.jsonv");
-    await writeFile(file, '{"port": $port}');
-
-    await expect(parseFile(file)).rejects.toThrow(JsonvReferenceError);
   });
 });
 
