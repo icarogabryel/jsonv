@@ -1,3 +1,7 @@
+import { VariableResolver, type Compile } from "./resolver.js";
+
+export { JsonvReferenceError, VariableResolver } from "./resolver.js";
+
 type TokenType =
   | "LBRACE"
   | "RBRACE"
@@ -25,74 +29,6 @@ export class JsoncSyntaxError extends Error {
   }
 }
 
-export class JsonvReferenceError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "JsonvReferenceError";
-  }
-}
-
-type Compile = () => string;
-
-class Variable {
-  private value: string | undefined = undefined;
-  private resolving = false;
-  used = false;
-
-  constructor(
-    readonly name: string,
-    readonly position: number,
-    private readonly compile: Compile,
-  ) {}
-
-  evaluate(): string {
-    if (this.value !== undefined) return this.value;
-
-    if (this.resolving) {
-      throw new JsonvReferenceError(
-        `Circular reference in variable ${this.name}`,
-      );
-    }
-
-    this.resolving = true;
-    this.value = this.compile();
-    this.resolving = false;
-
-    return this.value;
-  }
-}
-
-export class VariableResolver {
-  private readonly variables = new Map<string, Variable>();
-
-  constructor(private readonly parent?: VariableResolver) {}
-
-  declare(name: string, position: number, compile: Compile): Variable {
-    if (this.variables.has(name)) {
-      throw new JsonvReferenceError(`Variable ${name} is already declared`);
-    }
-
-    const variable = new Variable(name, position, compile);
-    this.variables.set(name, variable);
-    return variable;
-  }
-
-  resolve(name: string): string {
-    const variable = this.lookup(name);
-
-    if (variable === undefined) {
-      throw new JsonvReferenceError(`Variable ${name} is not declared`);
-    }
-
-    variable.used = true;
-    return variable.evaluate();
-  }
-
-  private lookup(name: string): Variable | undefined {
-    return this.variables.get(name) ?? this.parent?.lookup(name);
-  }
-}
-
 const TOKEN_PATTERNS: { type: TokenType; pattern: RegExp }[] = [
   {
     type: "STRING",
@@ -117,7 +53,6 @@ const SKIP_PATTERNS: RegExp[] = [/^\s+/, /^\/\/[^\n]*/, /^\/\*[\s\S]*?\*\//];
 export class Parser {
   private position = 0;
   private current: Token;
-  private readonly declarations: Variable[] = [];
   readonly warnings: string[] = [];
 
   constructor(private readonly source: string) {
@@ -187,7 +122,7 @@ export class Parser {
 
   parse(): string {
     // 1st pass: syntax and declarations
-    const compile = this.parseDocument();
+    const { compile, variables } = this.parseDocument();
 
     if (this.current.type !== "EOF") {
       throw new JsoncSyntaxError(
@@ -198,9 +133,7 @@ export class Parser {
 
     const result = compile();
 
-    const unused = this.declarations
-      .filter((variable) => !variable.used)
-      .sort((a, b) => a.position - b.position);
+    const unused = variables.getUnusedVariables();
 
     for (const { name, position } of unused) {
       this.warnings.push(
@@ -208,7 +141,7 @@ export class Parser {
       );
     }
 
-    for (const variable of unused) variable.evaluate();
+    variables.evaluateUnusedVariables();
 
     return result;
   }
@@ -216,8 +149,9 @@ export class Parser {
   // Grammar rules
 
   // document = value
-  private parseDocument(): Compile {
-    return this.parseValue(new VariableResolver());
+  private parseDocument(): { compile: Compile; variables: VariableResolver } {
+    const variables = new VariableResolver();
+    return { compile: this.parseValue(variables), variables };
   }
 
   // value = object | array | STRING | NUMBER | VARIABLE | "true" | "false" | "null"
@@ -270,7 +204,7 @@ export class Parser {
       const name = this.advance().value;
       this.expect("COLON");
       const value = this.parseValue(scope);
-      this.declarations.push(scope.declare(name, position, value));
+      scope.declare(name, position, value);
       return null;
     }
 
