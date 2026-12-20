@@ -29,12 +29,12 @@
 
 ## 3. API
 
-- [ ] Accept JSONV file path;
-- [ ] Export the public API through the package entry point.
+- [x] Accept JSONV file path;
+- [x] Export the public API through the package entry point.
 
 ## 4. CLI
 
-- [ ] Implement a command-line interface.
+- [x] Implement a command-line interface.
 
 ## 5. Documentation
 
